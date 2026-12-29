@@ -1,0 +1,215 @@
+name: Build Android arm64 wheels (scipy)
+
+on:
+  workflow_dispatch:
+
+env:
+  PACKAGE: scipy
+  VERSION: "1.18.1"
+  ANDROID_API_LEVEL: 24
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up host Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install host build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install meson-python meson ninja cython pybind11 pythran build wheel setuptools patchelf numpy
+
+      - name: Install Android NDK r27c
+        run: |
+          cd /tmp
+          curl -sSL --retry 3 -o ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+          unzip -q ndk.zip
+          echo "NDK=/tmp/android-ndk-r27c" >> "$GITHUB_ENV"
+          echo "NDKBIN=/tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_ENV"
+
+      - name: Set up Termux flang-for-Android (r27c, NDK-merged)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/flang && cd /tmp/flang
+          base=https://github.com/termux/ndk-toolchain-clang-with-flang/releases/download/r27c
+          for f in package-flang-aarch64.tar.bz2 package-flang-host.tar.bz2 package-flang-x86_64.tar.bz2 package-install.tar.bz2; do
+            curl -sSL --retry 3 -O "$base/$f"
+            tar -xjf "$f"
+          done
+          # merge like cibuildwheel fortran_shim
+          NDK=/tmp/android-ndk-r27c
+          NDK_TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          FLANG_TOOLCHAIN=/tmp/flang/toolchain
+          rm -rf "$FLANG_TOOLCHAIN"
+          mv out/install/linux-x86/clang-dev "$FLANG_TOOLCHAIN"
+          CLANG_VER=$(ls "$FLANG_TOOLCHAIN/lib/clang" | head -1)
+          NDK_CLANG_VER=$(ls "$NDK_TOOLCHAIN/lib/clang" | head -1)
+          echo "flang clang=$CLANG_VER ndk clang=$NDK_CLANG_VER"
+          if [ "$CLANG_VER" != "$NDK_CLANG_VER" ]; then
+            echo "CLANG VERSION MISMATCH - trying to copy ndk clang libs anyway" >&2
+          fi
+          rm -rf "$FLANG_TOOLCHAIN/lib/clang/$CLANG_VER/lib" || true
+          mkdir -p "$FLANG_TOOLCHAIN/lib/clang/$CLANG_VER"
+          cp -a "$NDK_TOOLCHAIN/lib/clang/$NDK_CLANG_VER/lib" "$FLANG_TOOLCHAIN/lib/clang/$CLANG_VER/lib"
+          cp -a "build-aarch64-install/." "$FLANG_TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/" || true
+          cp -a "build-x86_64-install/." "$FLANG_TOOLCHAIN/sysroot/usr/lib/x86_64-linux-android/" || true
+          cp -a "build-host-install/." "$FLANG_TOOLCHAIN/" || true
+          cp -an "$NDK_TOOLCHAIN/sysroot/." "$FLANG_TOOLCHAIN/sysroot/" || true
+          echo "FLANG_TOOLCHAIN=$FLANG_TOOLCHAIN" >> "$GITHUB_ENV"
+          echo "FC=$FLANG_TOOLCHAIN/bin/flang-new" >> "$GITHUB_ENV"
+          ls -la "$FLANG_TOOLCHAIN/bin/flang-new"
+
+      - name: Prepare Termux OpenBLAS + libandroid-complex-math (strip termux paths)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/termuxlibs && cd /tmp/termuxlibs
+          curl -sSL --retry 3 -o libopenblas.deb https://packages.termux.dev/apt/termux-main/pool/main/libo/libopenblas/libopenblas_0.3.34-1_aarch64.deb
+          curl -sSL --retry 3 -o libandroid-complex-math.deb https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-complex-math/libandroid-complex-math_0.2_aarch64.deb
+          for pkg in libopenblas libandroid-complex-math; do
+            mkdir -p ex/$pkg && cd ex/$pkg
+            ar x ../../$pkg.deb
+            tar -xf data.tar.*
+            cd ../..
+          done
+          mkdir -p /tmp/android-libs/lib /tmp/android-libs/include
+          cp ex/libopenblas/data/data/com.termux/files/usr/lib/libopenblas.so /tmp/android-libs/lib/
+          cp ex/libandroid-complex-math/data/data/com.termux/files/usr/lib/libandroid-complex-math.so /tmp/android-libs/lib/
+          # copy openblas headers if present
+          if [ -d ex/libopenblas/data/data/com.termux/files/usr/include ]; then
+            cp -a ex/libopenblas/data/data/com.termux/files/usr/include/. /tmp/android-libs/include/
+          fi
+          # also fetch openblas headers from source package? termux libopenblas may not include headers; get from OpenBLAS source
+          cd /tmp
+          curl -sSL --retry 3 -o openblas.tar.gz https://github.com/OpenMathLib/OpenBLAS/archive/refs/tags/v0.3.34.tar.gz
+          tar -xzf openblas.tar.gz
+          cp OpenBLAS-0.3.34/cblas.h /tmp/android-libs/include/ 2>/dev/null || true
+          cp OpenBLAS-0.3.34/lapacke*.h /tmp/android-libs/include/ 2>/dev/null || true
+          # strip termux paths
+          for so in /tmp/android-libs/lib/*.so; do
+            patchelf --remove-rpath "$so" || true
+            patchelf --set-rpath '$ORIGIN' "$so" || true
+            echo "--- $so ---"; readelf -d "$so" | grep -E 'RPATH|RUNPATH|NEEDED' || true
+            strings "$so" | grep com.termux && { echo "TERMUX PATH FOUND"; exit 1; } || true
+          done
+          echo "ANDROID_LIBS=/tmp/android-libs" >> "$GITHUB_ENV"
+
+      - name: Build Android CPython ${{ matrix.python-version }} prefix
+        env:
+          PYVER: ${{ matrix.python-version }}
+          NDK: /tmp/android-ndk-r27c
+        run: |
+          chmod +x scripts/setup-android-python.sh
+          ./scripts/setup-android-python.sh
+
+      - name: Install target numpy (np4android) into prefix
+        env:
+          PYVER: ${{ matrix.python-version }}
+        run: |
+          set -euo pipefail
+          PYVER_NO_DOT=$(echo "$PYVER" | tr -d .)
+          PREFIX=/tmp/androidpy/prefix
+          mkdir -p /tmp/targetnp
+          # fetch matching np4android wheel from PyPI
+          python - <<'PY'
+import json, urllib.request, sys, os
+pyver=os.environ['PYVER']
+cp='cp'+pyver.replace('.','')
+d=json.load(urllib.request.urlopen('https://pypi.org/pypi/np4android/json'))
+urls=[u for u in d['urls'] if u['filename'].endswith('.whl') and f'-{cp}-' in u['filename'] and 'android_24_arm64_v8a' in u['filename']]
+if not urls:
+    # try cp313 wheel name pattern
+    urls=[u for u in d['urls'] if u['filename'].endswith('.whl') and cp in u['filename']]
+print(urls[0]['url'])
+open('/tmp/npurl.txt','w').write(urls[0]['url'])
+PY
+          curl -sSL --retry 3 -o /tmp/np.whl "$(cat /tmp/npurl.txt)"
+          unzip -q -o /tmp/np.whl -d "$PREFIX/target-site"
+          ls "$PREFIX/target-site" | head -10
+
+      - name: Build scipy wheel
+        env:
+          PYVER: ${{ matrix.python-version }}
+          NDK: /tmp/android-ndk-r27c
+        run: |
+          set -euo pipefail
+          PYVER_NO_DOT=$(echo "$PYVER" | tr -d .)
+          PREFIX=/tmp/androidpy/prefix
+          NDKBIN=/tmp/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin
+          FLANG_TOOLCHAIN=/tmp/flang/toolchain
+          export PATH="$NDKBIN:$FLANG_TOOLCHAIN/bin:$PATH"
+          export CC="$NDKBIN/aarch64-linux-android24-clang"
+          export CXX="$NDKBIN/aarch64-linux-android24-clang++"
+          export AR="$NDKBIN/llvm-ar"
+          export RANLIB="$NDKBIN/llvm-ranlib"
+          export STRIP="$NDKBIN/llvm-strip"
+          export FC="$FLANG_TOOLCHAIN/bin/flang-new"
+          export ANDROID_API_LEVEL=24
+
+          # crosscompile config for meson
+          cat > /tmp/cross.txt <<CROSS
+          [binaries]
+          c = '$NDKBIN/aarch64-linux-android24-clang'
+          cpp = '$NDKBIN/aarch64-linux-android24-clang++'
+          ar = '$NDKBIN/llvm-ar'
+          strip = '$NDKBIN/llvm-strip'
+          ranlib = '$NDKBIN/llvm-ranlib'
+          fortran = '$FLANG_TOOLCHAIN/bin/flang-new'
+          python = '$(which python)'
+          pkg-config = '$(which pkg-config)'
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+
+          [properties]
+          needs_exe_wrapper = true
+          CROSS
+
+          mkdir -p /tmp/src && cd /tmp/src
+          curl -sSL --retry 3 -o scipy.tar.gz https://github.com/scipy/scipy/releases/download/v${VERSION}/scipy-${VERSION}.tar.gz
+          tar -xzf scipy.tar.gz
+          cd scipy-${VERSION}
+
+          export PKG_CONFIG_PATH="/tmp/android-libs/lib/pkgconfig"
+          export CFLAGS="-O2 --target=aarch64-linux-android24 -D__ANDROID_API__=24 -I$PREFIX/include/python$PYVER -I$PREFIX/target-site/numpy/_core/include -I$PREFIX/target-site/numpy/core/include -I/tmp/android-libs/include -fPIC"
+          export CXXFLAGS="$CFLAGS"
+          export FFLAGS="-O2 --target=aarch64-linux-android24 -D__ANDROID_API__=24 -fPIC"
+          export LDFLAGS="--target=aarch64-linux-android24 -L$PREFIX/lib -L/tmp/android-libs/lib -L$FLANG_TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android -landroid-complex-math -lopenblas -lm -static-libstdc++"
+          export NPY_DISABLE_SVML=1
+
+          # help numpy cross
+          export NUMPY_INCLUDE="$PREFIX/target-site/numpy/_core/include"
+
+          mkdir -p /tmp/wheels
+          python -m pip wheel --no-build-isolation --no-deps -w /tmp/wheels . \
+            -Csetup-args=--cross-file=/tmp/cross.txt \
+            -Csetup-args=-Dblas=openblas \
+            -Csetup-args=-Dlapack=openblas \
+            -Csetup-args=-Duse-pythran=false \
+            -Csetup-args=-Dfortran_std=legacy \
+            2>&1 | tail -120
+          ls -lh /tmp/wheels/
+
+      - name: Fix wheel
+        env:
+          PYVER: ${{ matrix.python-version }}
+        run: |
+          python scripts/fix_android_wheel.py "$PYVER"
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: scipy-${{ matrix.python-version }}
+          path: /tmp/out/*.whl
+          retention-days: 30
