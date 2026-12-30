@@ -99,7 +99,9 @@ jobs:
           tar -xzf openblas.tar.gz
           cp OpenBLAS-0.3.34/cblas.h /tmp/android-libs/include/ 2>/dev/null || true
           cp OpenBLAS-0.3.34/lapacke*.h /tmp/android-libs/include/ 2>/dev/null || true
-          # strip termux paths (RUNPATH + embedded strings)
+          # Bionic <complex.h> gates clog/cpow behind API 26; Termux libandroid-complex-math
+          # provides them for API 24, so provide a header shim declaring those symbols.
+          printf '%s\n' '#include_next <complex.h>' '__BEGIN_DECLS' '#if __ANDROID_API__ < 26' 'double complex clog(double complex) __INTRODUCED_IN(23);' 'float complex clogf(float complex) __INTRODUCED_IN(23);' 'long double complex clogl(long double complex) __INTRODUCED_IN(23);' 'double complex cpow(double complex, double complex) __INTRODUCED_IN(23);' 'float complex cpowf(float complex, float complex) __INTRODUCED_IN(23);' 'long double complex cpowl(long double complex, long double complex) __INTRODUCED_IN(23);' 'long double complex cexpl(long double complex) __INTRODUCED_IN(23);' 'double complex cacos(double complex) __INTRODUCED_IN(23);' 'double complex casin(double complex) __INTRODUCED_IN(23);' 'double complex catan(double complex) __INTRODUCED_IN(23);' 'double complex cacosh(double complex) __INTRODUCED_IN(23);' 'double complex casinh(double complex) __INTRODUCED_IN(23);' 'double complex catanh(double complex) __INTRODUCED_IN(23);' 'double complex ctanh(double complex) __INTRODUCED_IN(23);' '#endif' '__END_DECLS' > /tmp/android-libs/include/complex.h          # strip termux paths (RUNPATH + embedded strings)
           python3 -c "import glob,pathlib; o=b'/data/data/com.termux/files/usr/lib'; n=b'/system/lib64/xxxxxxxxxxxxxxxxxxxxx'[:len(o)]; [ (pathlib.Path(p).write_bytes(pathlib.Path(p).read_bytes().replace(o,n)), print('patched',p)) for p in glob.glob('/tmp/android-libs/lib/*.so') if o in pathlib.Path(p).read_bytes() ]"
           for so in /tmp/android-libs/lib/*.so; do
             patchelf --remove-rpath "$so" || true
