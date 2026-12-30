@@ -101,6 +101,21 @@ jobs:
             echo "--- $so ---"; readelf -d "$so" | grep -E 'RPATH|RUNPATH|NEEDED' || true
             if strings "$so" | grep com.termux; then echo "TERMUX PATH FOUND"; exit 1; fi
           done
+          mkdir -p /tmp/android-libs/lib/pkgconfig
+          cat > /tmp/android-libs/lib/pkgconfig/openblas.pc <<PC
+          prefix=/tmp/android-libs
+          exec_prefix=\${prefix}
+          libdir=\${prefix}/lib
+          includedir=\${prefix}/include
+          Name: openblas
+          Description: OpenBLAS
+          Version: 0.3.34
+          Libs: -L\${libdir} -lopenblas
+          Cflags: -I\${includedir}
+          PC
+          # also provide blas/lapack aliases some meson checks use
+          cp /tmp/android-libs/lib/pkgconfig/openblas.pc /tmp/android-libs/lib/pkgconfig/blas.pc
+          cp /tmp/android-libs/lib/pkgconfig/openblas.pc /tmp/android-libs/lib/pkgconfig/lapack.pc
           echo "ANDROID_LIBS=/tmp/android-libs" >> "$GITHUB_ENV"
 
       - name: Build Android CPython ${{ matrix.python-version }} prefix
@@ -168,7 +183,7 @@ jobs:
           CROSS
 
           mkdir -p /tmp/src && cd /tmp/src
-          curl -sSL --retry 3 -o scipy.tar.gz https://github.com/scipy/scipy/releases/download/v${VERSION}/scipy-${VERSION}.tar.gz
+          curl -sSL --retry 3 -o scipy.tar.gz "https://pypi.io/packages/source/s/scipy/scipy-${VERSION}.tar.gz"
           tar -xzf scipy.tar.gz
           cd scipy-${VERSION}
 
