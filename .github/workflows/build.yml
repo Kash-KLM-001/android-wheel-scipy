@@ -145,6 +145,15 @@ jobs:
           python /tmp/getnp.py
           curl -sSL --retry 3 -o /tmp/np.whl "$(cat /tmp/npurl.txt)"
           unzip -q -o /tmp/np.whl -d "$PREFIX/target-site"
+          mkdir -p /tmp/android-libs/lib/pkgconfig
+          cat > /tmp/android-libs/lib/pkgconfig/numpy.pc <<PC
+          prefix=/tmp/androidpy/prefix/target-site
+          includedir=\${prefix}/numpy/_core/include
+          Name: numpy
+          Description: NumPy headers (np4android)
+          Version: 2.5.5
+          Cflags: -I\${includedir} -I\${prefix}/numpy/core/include
+          PC
           ls "$PREFIX/target-site" | head -10
 
       - name: Build scipy wheel
