@@ -93,12 +93,13 @@ jobs:
           tar -xzf openblas.tar.gz
           cp OpenBLAS-0.3.34/cblas.h /tmp/android-libs/include/ 2>/dev/null || true
           cp OpenBLAS-0.3.34/lapacke*.h /tmp/android-libs/include/ 2>/dev/null || true
-          # strip termux paths
+          # strip termux paths (RUNPATH + embedded strings)
+          python3 -c "import glob,pathlib; o=b'/data/data/com.termux/files/usr/lib'; n=b'/system/lib64/xxxxxxxxxxxxxxxxxxxxx'[:len(o)]; [ (pathlib.Path(p).write_bytes(pathlib.Path(p).read_bytes().replace(o,n)), print('patched',p)) for p in glob.glob('/tmp/android-libs/lib/*.so') if o in pathlib.Path(p).read_bytes() ]"
           for so in /tmp/android-libs/lib/*.so; do
             patchelf --remove-rpath "$so" || true
             patchelf --set-rpath '$ORIGIN' "$so" || true
             echo "--- $so ---"; readelf -d "$so" | grep -E 'RPATH|RUNPATH|NEEDED' || true
-            strings "$so" | grep com.termux && { echo "TERMUX PATH FOUND"; exit 1; } || true
+            if strings "$so" | grep com.termux; then echo "TERMUX PATH FOUND"; exit 1; fi
           done
           echo "ANDROID_LIBS=/tmp/android-libs" >> "$GITHUB_ENV"
 
