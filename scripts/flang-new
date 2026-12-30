@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Flang wrapper for Android cross-compilation:
+# - pin target to aarch64-linux-android24
+# - strip C-only -Werror=... flags that meson injects into Fortran sanity checks
+#   (Android flang-new 18 only supports plain -Werror)
+set -euo pipefail
+REAL=/tmp/flang/toolchain/bin/flang-new
+args=()
+for a in "$@"; do
+  case "$a" in
+    -Werror=*|-U_FORTIFY_SOURCE|--target=*) continue ;;
+  esac
+  args+=("$a")
+done
+exec "$REAL" --target=aarch64-linux-android24 "${args[@]}"

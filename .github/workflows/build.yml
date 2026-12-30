@@ -71,7 +71,7 @@ jobs:
           cp -a "build-aarch64-install/." "$FLANG_TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/" || true
           cp -an "$NDK_TOOLCHAIN/sysroot/." "$FLANG_TOOLCHAIN/sysroot/" || true
           echo "FLANG_TOOLCHAIN=$FLANG_TOOLCHAIN" >> "$GITHUB_ENV"
-          echo "FC=$FLANG_TOOLCHAIN/bin/flang-new" >> "$GITHUB_ENV"
+          echo "FC=$GITHUB_WORKSPACE/scripts/flang-new" >> "$GITHUB_ENV"
           ls -la "$FLANG_TOOLCHAIN/bin/flang-new"
 
       - name: Prepare Termux OpenBLAS + libandroid-complex-math (strip termux paths)
@@ -129,7 +129,7 @@ jobs:
           PYVER: ${{ matrix.python-version }}
           NDK: /tmp/android-ndk-r27c
         run: |
-          chmod +x scripts/setup-android-python.sh
+          chmod +x scripts/setup-android-python.sh scripts/flang-new
           ./scripts/setup-android-python.sh
 
       - name: Install target numpy (np4android) into prefix
@@ -163,7 +163,7 @@ jobs:
           export AR="$NDKBIN/llvm-ar"
           export RANLIB="$NDKBIN/llvm-ranlib"
           export STRIP="$NDKBIN/llvm-strip"
-          export FC="$FLANG_TOOLCHAIN/bin/flang-new"
+          export FC="$GITHUB_WORKSPACE/scripts/flang-new"
           export ANDROID_API_LEVEL=24
 
           # crosscompile config for meson
@@ -174,7 +174,7 @@ jobs:
           ar = '$NDKBIN/llvm-ar'
           strip = '$NDKBIN/llvm-strip'
           ranlib = '$NDKBIN/llvm-ranlib'
-          fortran = '$FLANG_TOOLCHAIN/bin/flang-new'
+          fortran = '$GITHUB_WORKSPACE/scripts/flang-new'
           python = '$(which python)'
           pkg-config = '$(which pkg-config)'
 
@@ -196,7 +196,7 @@ jobs:
           export PKG_CONFIG_PATH="/tmp/android-libs/lib/pkgconfig"
           export CFLAGS="-O2 --target=aarch64-linux-android24 -D__ANDROID_API__=24 -I$PREFIX/include/python$PYVER -I$PREFIX/target-site/numpy/_core/include -I$PREFIX/target-site/numpy/core/include -I/tmp/android-libs/include -fPIC"
           export CXXFLAGS="$CFLAGS"
-          export FFLAGS="-O2 --target=aarch64-linux-android24 -D__ANDROID_API__=24 -fPIC"
+          export FFLAGS="-O2 -fno-fortran-main -fPIC"
           export LDFLAGS="--target=aarch64-linux-android24 -L$PREFIX/lib -L/tmp/android-libs/lib -L$FLANG_TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android -landroid-complex-math -lopenblas -lm"
           export NPY_DISABLE_SVML=1
 
