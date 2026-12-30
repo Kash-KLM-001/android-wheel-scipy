@@ -63,6 +63,12 @@ jobs:
           cp -a "build-aarch64-install/." "$FLANG_TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/" || true
           cp -a "build-x86_64-install/." "$FLANG_TOOLCHAIN/sysroot/usr/lib/x86_64-linux-android/" || true
           cp -a "build-host-install/." "$FLANG_TOOLCHAIN/" || true
+          # overwrite host Fortran runtime libs with aarch64 target libs for cross-linking
+          find build-aarch64-install -type f \( -name 'libFortran*' -o -name 'libflang*' -o -name '*Fortran*runtime*' \) | while read f; do
+            cp -a "$f" "$FLANG_TOOLCHAIN/lib/" || true
+          done
+          # also copy full aarch64 install into sysroot lib locations
+          cp -a "build-aarch64-install/." "$FLANG_TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/" || true
           cp -an "$NDK_TOOLCHAIN/sysroot/." "$FLANG_TOOLCHAIN/sysroot/" || true
           echo "FLANG_TOOLCHAIN=$FLANG_TOOLCHAIN" >> "$GITHUB_ENV"
           echo "FC=$FLANG_TOOLCHAIN/bin/flang-new" >> "$GITHUB_ENV"
@@ -203,7 +209,6 @@ jobs:
             -Csetup-args=-Dblas=openblas \
             -Csetup-args=-Dlapack=openblas \
             -Csetup-args=-Duse-pythran=false \
-            -Csetup-args=-Dfortran_std=legacy \
             2>&1 | tail -120
           ls -lh /tmp/wheels/
 
