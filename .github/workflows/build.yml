@@ -119,18 +119,8 @@ jobs:
           PREFIX=/tmp/androidpy/prefix
           mkdir -p /tmp/targetnp
           # fetch matching np4android wheel from PyPI
-          python - <<'PY'
-import json, urllib.request, sys, os
-pyver=os.environ['PYVER']
-cp='cp'+pyver.replace('.','')
-d=json.load(urllib.request.urlopen('https://pypi.org/pypi/np4android/json'))
-urls=[u for u in d['urls'] if u['filename'].endswith('.whl') and f'-{cp}-' in u['filename'] and 'android_24_arm64_v8a' in u['filename']]
-if not urls:
-    # try cp313 wheel name pattern
-    urls=[u for u in d['urls'] if u['filename'].endswith('.whl') and cp in u['filename']]
-print(urls[0]['url'])
-open('/tmp/npurl.txt','w').write(urls[0]['url'])
-PY
+          printf '%s\n' "import json, urllib.request, os" "pyver=os.environ['PYVER']" "cp='cp'+pyver.replace('.','')" "d=json.load(urllib.request.urlopen('https://pypi.org/pypi/np4android/json'))" "urls=[u for u in d['urls'] if u['filename'].endswith('.whl') and 'android_24_arm64_v8a' in u['filename'] and cp in u['filename']]" "print(urls[0]['url'])" "open('/tmp/npurl.txt','w').write(urls[0]['url'])" > /tmp/getnp.py
+          python /tmp/getnp.py
           curl -sSL --retry 3 -o /tmp/np.whl "$(cat /tmp/npurl.txt)"
           unzip -q -o /tmp/np.whl -d "$PREFIX/target-site"
           ls "$PREFIX/target-site" | head -10
