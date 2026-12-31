@@ -237,3 +237,58 @@ jobs:
           name: scipy-${{ matrix.python-version }}
           path: /tmp/out/*.whl
           retention-days: 30
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download built wheels
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/rel
+          pattern: scipy-*
+          merge-multiple: true
+
+      - name: Verify Android wheels
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -y -q patchelf binutils
+          python -m pip install -q patchelf
+          shopt -s nullglob
+          wheels=(/tmp/rel/*.whl)
+          echo "Found ${#wheels[@]} wheels"
+          test "${#wheels[@]}" -eq 3
+          for whl in "${wheels[@]}"; do
+            echo "=== $(basename "$whl") ==="
+            [[ "$(basename "$whl")" == *-android_24_arm64_v8a.whl ]]
+            mkdir -p /tmp/check && rm -rf /tmp/check/* && unzip -q "$whl" -d /tmp/check
+            grep -q '^Tag: cp31[234]-cp31[234]-android_24_arm64_v8a$' /tmp/check/*.dist-info/WHEEL
+            for so in $(find /tmp/check -name '*.so'); do
+              readelf -h "$so" | grep -q 'Machine: AArch64'
+              needed=$(patchelf --print-needed "$so")
+              echo "$(basename "$so"): $needed"
+              if strings "$so" | grep -q com.termux; then
+                echo "TERMUX PATH FOUND in $so"; exit 1
+              fi
+              echo "$needed" | grep -q '^libc++_shared.so$' && { echo "libc++_shared in $so"; exit 1; } || true
+              if [[ "$(basename "$so")" == *cpython-* ]]; then
+                py=$(basename "$so" | sed -E 's/.*cpython-(3[0-9]{2})-.*/\1/')
+                echo "$needed" | grep -q "libpython${py:0:1}.${py:1}.so.1.0" || { echo "missing libpython in $so"; exit 1; }
+                echo "$needed" | grep -q '^libopenblas.so$' || { echo "missing openblas in $so"; exit 1; }
+              fi
+            done
+          done
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.18.1-android \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "SciPy 1.18.1 Android arm64 wheels (cp312-cp314)" \
+            --notes "Android arm64-v8a, API 24+ wheels for Python 3.12-3.14. Built against np4android headers, Termux OpenBLAS + libandroid-complex-math runtime bundled with all Termux paths stripped, LLVM Fortran runtime statically linked. Install with: pip install --no-deps --platform android_24_arm64_v8a --only-binary=:all: <wheel> (requires np4android)." \
+            /tmp/rel/*.whl README.md LICENSE LICENSE.scipy

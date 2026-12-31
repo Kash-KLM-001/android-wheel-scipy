@@ -82,7 +82,7 @@ def main():
         needed = subprocess.check_output(['patchelf', '--print-needed', str(so)], text=True).strip().split()
         add = []
         if 'cpython-' in so.name:
-            add.append(f'libpython{pyver}.so')
+            add.append(f'libpython{pyver}.so.1.0')
         add += sorted(bundled)
         for lib in add:
             if lib not in needed:
