@@ -255,7 +255,7 @@ jobs:
 
       - name: Verify Android wheels
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           sudo apt-get update -q && sudo apt-get install -y -q patchelf binutils
           python -m pip install -q patchelf
           shopt -s nullglob
@@ -268,7 +268,7 @@ jobs:
             mkdir -p /tmp/check && rm -rf /tmp/check/* && unzip -q "$whl" -d /tmp/check
             grep -q '^Tag: cp31[234]-cp31[234]-android_24_arm64_v8a$' /tmp/check/*.dist-info/WHEEL
             for so in $(find /tmp/check -name '*.so'); do
-              readelf -h "$so" | grep -q 'Machine: AArch64'
+              readelf -h "$so" | grep -qE 'Machine:[[:space:]]+AArch64'
               needed=$(patchelf --print-needed "$so")
               echo "$(basename "$so"): $needed"
               if strings "$so" | grep -q com.termux; then
